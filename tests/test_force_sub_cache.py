@@ -148,3 +148,39 @@ def test_force_sub_panel_uses_clean_other_labels_and_newlines():
     assert 'elif action.startswith("forcejoin_other_item:")' in source
     assert 'settings:forcejoin_other_remove:{index}' in source
     assert 'f"Join {index + 1}"' not in page
+
+
+def test_force_sub_media_list_preserves_legacy_poster_and_limits_to_ten():
+    from app.handlers.start import force_join_media_items
+
+    assert force_join_media_items({"poster_file_id": "legacy-gif"}) == [
+        {"type": "animation", "file_id": "legacy-gif"}
+    ]
+    assert force_join_media_items({"poster_photo_id": "legacy-photo"}) == [
+        {"type": "photo", "file_id": "legacy-photo"}
+    ]
+    items = [
+        {"type": "photo", "file_id": f"photo-{index}"}
+        for index in range(12)
+    ]
+    assert len(force_join_media_items({"media_items": items})) == 10
+
+
+def test_force_sub_media_selection_uses_an_entry_from_cached_list(monkeypatch):
+    import app.handlers.start as start_handler
+
+    items = [
+        {"type": "photo", "file_id": "photo-1"},
+        {"type": "animation", "file_id": "gif-2"},
+    ]
+    monkeypatch.setattr(start_handler.random, "choice", lambda values: values[-1])
+    assert start_handler.select_force_join_media({"media_items": items}) == items[-1]
+
+
+def test_force_sub_media_settings_buttons_are_numbered_in_pairs():
+    from app.handlers.settings import forcejoin_media_items
+
+    items = [{"type": "photo", "file_id": f"photo-{index}"} for index in range(3)]
+    assert [item["file_id"] for item in forcejoin_media_items({"media_items": items})] == [
+        "photo-0", "photo-1", "photo-2"
+    ]
