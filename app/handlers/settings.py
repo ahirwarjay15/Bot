@@ -1,5 +1,6 @@
 """Blueprint-aligned inline settings pages with persistent MongoDB values."""
 import html
+import random
 from urllib.parse import urlparse
 from datetime import datetime, timezone
 from aiogram import Router, F
@@ -476,15 +477,58 @@ async def build_forcejoin_page(bot, db, settings):
     return text, kb(rows)
 
 
+def forcejoin_media_items(cfg: dict) -> list[dict]:
+    """Read the new media list, while keeping the old single-poster fields compatible."""
+    items = cfg.get("media_items")
+    if isinstance(items, list):
+        return [
+            item for item in items[:10]
+            if isinstance(item, dict) and item.get("file_id")
+            and item.get("type") in {"animation", "photo"}
+        ]
+    if cfg.get("poster_file_id"):
+        return [{"type": "animation", "file_id": cfg["poster_file_id"]}]
+    if cfg.get("poster_photo_id"):
+        return [{"type": "photo", "file_id": cfg["poster_photo_id"]}]
+    return []
+
+
 async def render_forcejoin_media(query, db):
     cfg = await db.settings.find_one({"key": "force_join"}) or {}
-    media_buttons = [("✚ ADD", "settings:forcejoin_media_add")]
-    if cfg.get("poster_file_id") or cfg.get("poster_photo_id"):
-        media_buttons.append(("REMOVE", "settings:forcejoin_media_remove"))
-    await edit_page(query, "FORCE SUB MEDIA\n\nAdd or remove the image/GIF shown with the Force Sub message.", kb([
-        media_buttons,
-        [("❮❮ BACK", "settings:forcejoin")],
-    ]))
+    items = forcejoin_media_items(cfg)
+    rows = [
+        [(f"MEDIA {i + 1}", f"settings:forcejoin_media_item:{i}")
+         for i in range(start, min(start + 2, len(items)))]
+        for start in range(0, len(items), 2)
+    ]
+    if len(items) < 10:
+        rows.append([("✚ ADD", "settings:forcejoin_media_add")])
+    rows.append([("❮❮ BACK", "settings:forcejoin")])
+    await edit_page(
+        query,
+        "FORCE SUB MEDIA\n\nAdd or remove the image/GIF shown with the Force Sub message.",
+        kb(rows),
+    )
+
+
+async def render_forcejoin_media_item(query, db, index: int):
+    cfg = await db.settings.find_one({"key": "force_join"}) or {}
+    items = forcejoin_media_items(cfg)
+    if not 0 <= index < len(items):
+        await render_forcejoin_media(query, db)
+        return
+    number = index + 1
+    await edit_page(
+        query,
+        f"FORCE SUB MEDIA {number}\n\n"
+        f"<i>Replace or remove the image/GIF of Force Sub message Media {number}.</i>",
+        kb([
+            [("SHOW", f"settings:forcejoin_media_show:{index}")],
+            [("REPLACE", f"settings:forcejoin_media_replace:{index}"),
+             ("REMOVE", f"settings:forcejoin_media_remove:{index}")],
+            [("❮❮ BACK", "settings:forcejoin_media")],
+        ]),
+    )
 
 
 async def render_forcejoin(query, db, settings):
@@ -1228,11 +1272,78 @@ async def settings_callbacks(query: CallbackQuery, state: FSMContext, settings: 
     elif action == "forcejoin_media":
         await render_forcejoin_media(query, db)
     elif action == "forcejoin_media_add":
-        await state.set_state(SettingInput.waiting); await state.update_data(field="forcejoin_media", panel_chat_id=query.message.chat.id if query.message else None, panel_message_id=query.message.message_id if query.message else None, panel_kind="forcejoin")
-        if query.message: await tracked_answer(query.message, state, "Only GIFs and images are supported. Send the new force-sub poster here.")
-    elif action == "forcejoin_media_remove":
-        await db.settings.update_one({"key": "force_join"}, {"$unset": {"poster_file_id": "", "poster_photo_id": ""}}, upsert=True)
-        if query.message: await tracked_answer(query.message, state, "✨ Force-join poster removed successfully.")
+        cfg = await db.settings.find_one({"key": "force_join"}) or {}
+        if len(forcejoin_media_items(cfg)) >= 10:
+            await query.answer("Maximum 10 media items allowed.", show_alert=True)
+            await render_forcejoin_media(query, db)
+            return
+        await state.set_state(SettingInput.waiting)
+        await state.update_data(
+            field="forcejoin_media",
+            panel_chat_id=query.message.chat.id if query.message else None,
+            panel_message_id=query.message.message_id if query.message else None,
+            panel_kind="forcejoin",
+        )
+        if query.message:
+            await tracked_answer(query.message, state, "Only GIFs and images are supported. Send the new force-sub poster here.")
+    elif action.startswith("forcejoin_media_item:"):
+        index = int(action.rsplit(":", 1)[1])
+        await render_forcejoin_media_item(query, db, index)
+    elif action.startswith("forcejoin_media_show:"):
+        index = int(action.rsplit(":", 1)[1])
+        cfg = await db.settings.find_one({"key": "force_join"}) or {}
+        items = forcejoin_media_items(cfg)
+        if not 0 <= index < len(items):
+            await query.answer("This media item no longer exists.", show_alert=True)
+            await render_forcejoin_media(query, db)
+            return
+        item = items[index]
+        if query.message:
+            if item["type"] == "animation":
+                preview = await query.message.answer_animation(item["file_id"])
+            else:
+                preview = await query.message.answer_photo(item["file_id"])
+            await track_temporary_prompt(state, preview)
+    elif action.startswith("forcejoin_media_replace:"):
+        index = int(action.rsplit(":", 1)[1])
+        cfg = await db.settings.find_one({"key": "force_join"}) or {}
+        items = forcejoin_media_items(cfg)
+        if not 0 <= index < len(items):
+            await query.answer("This media item no longer exists.", show_alert=True)
+            await render_forcejoin_media(query, db)
+            return
+        number = index + 1
+        await state.set_state(SettingInput.waiting)
+        await state.update_data(
+            field="forcejoin_media_replace", media_index=index,
+            panel_chat_id=query.message.chat.id if query.message else None,
+            panel_message_id=query.message.message_id if query.message else None,
+            panel_kind="forcejoin",
+        )
+        if query.message:
+            await tracked_answer(
+                query.message, state,
+                f"<i>Only GIFs and images are supported. Send the new Media {number}.</i>",
+                parse_mode="HTML",
+            )
+    elif action.startswith("forcejoin_media_remove:"):
+        index = int(action.rsplit(":", 1)[1])
+        cfg = await db.settings.find_one({"key": "force_join"}) or {}
+        items = forcejoin_media_items(cfg)
+        if 0 <= index < len(items):
+            items.pop(index)
+            await db.settings.update_one(
+                {"key": "force_join"},
+                {"$set": {"media_items": items},
+                 "$unset": {"poster_file_id": "", "poster_photo_id": ""}},
+                upsert=True,
+            )
+            if query.message:
+                await tracked_answer(
+                    query.message, state,
+                    f"<i>✨Media {index + 1} Removed successfully.</i>",
+                    parse_mode="HTML",
+                )
         await render_forcejoin_media(query, db)
     elif action == "forcejoin_verify_text":
         await state.set_state(SettingInput.waiting); await state.update_data(field="forcejoin_verify_text")
@@ -2283,17 +2394,49 @@ async def receive_setting_input(message: Message, state: FSMContext, settings: S
         await clear_state_preserving_prompts(state)
         await tracked_answer(message, state, "✨ Successfully updated verification button text.")
         return
-    if field == "forcejoin_media":
+    if field in {"forcejoin_media", "forcejoin_media_replace"}:
         if message.animation:
-            await patch(db, "force_join", {"poster_file_id": message.animation.file_id, "poster_photo_id": None})
+            media_item = {"type": "animation", "file_id": message.animation.file_id}
         elif message.photo:
-            await patch(db, "force_join", {"poster_photo_id": message.photo[-1].file_id, "poster_file_id": None})
+            media_item = {"type": "photo", "file_id": message.photo[-1].file_id}
         else:
             await tracked_answer(message, state, "Only GIFs and images are supported. Send a photo or GIF.")
             return
+        cfg = await db.settings.find_one({"key": "force_join"}) or {}
+        items = forcejoin_media_items(cfg)
+        replacing = field == "forcejoin_media_replace"
+        if replacing:
+            index = int(data.get("media_index", -1))
+            if not 0 <= index < len(items):
+                await clear_state_preserving_prompts(state)
+                await tracked_answer(message, state, "This media item no longer exists. Please open Force Sub Media again.")
+                return
+            items[index] = media_item
+        else:
+            if len(items) >= 10:
+                await clear_state_preserving_prompts(state)
+                await tracked_answer(message, state, "Maximum 10 media items allowed.")
+                return
+            items.append(media_item)
+        await db.settings.update_one(
+            {"key": "force_join"},
+            {"$set": {"media_items": items},
+             "$unset": {"poster_file_id": "", "poster_photo_id": ""}},
+            upsert=True,
+        )
         await clear_state_preserving_prompts(state)
-        await refresh_media_parent_panel(message.bot, data.get("panel_chat_id"), data.get("panel_message_id"), "forcejoin", db, settings)
-        await tracked_answer(message, state, "✨ Force Sub media added successfully.")
+        await refresh_media_parent_panel(
+            message.bot, data.get("panel_chat_id"), data.get("panel_message_id"),
+            "forcejoin", db, settings,
+        )
+        if replacing:
+            await tracked_answer(
+                message, state,
+                f"<i>✨Media {index + 1} Replaced successfully.</i>",
+                parse_mode="HTML",
+            )
+        else:
+            await tracked_answer(message, state, "✨ Force Sub media added successfully.")
         return
     if field == "forcejoin_channel":
         await clear_state_preserving_prompts(state)
