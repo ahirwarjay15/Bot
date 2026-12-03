@@ -330,7 +330,7 @@ async def refresh_media_parent_panel(bot, chat_id, message_id, kind, db, setting
         if len(items) < 10:
             rows.append([("✚ ADD", "settings:forcejoin_media_add")])
         rows.append([("❮❮ BACK", "settings:forcejoin")])
-        text = "FORCE SUB MEDIA\\n\\nAdd or remove the image/GIF shown with the Force Sub message."
+        text = "FORCE SUB MEDIA\n\nAdd or remove the image/GIF shown with the Force Sub message."
         markup = kb(rows)
     elif kind == "forcejoin":
         text, markup = await build_forcejoin_page(bot, db, settings)
