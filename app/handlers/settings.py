@@ -1354,7 +1354,6 @@ async def settings_callbacks(query: CallbackQuery, state: FSMContext, settings: 
                 await tracked_answer(
                     query.message, state,
                     "✨ Force-join poster removed successfully.",
-                    parse_mode="HTML",
                 )
         await render_forcejoin_media(query, db)
     elif action == "forcejoin_verify_text":
