@@ -3,6 +3,7 @@ import logging
 import hashlib
 import html
 import asyncio
+import random
 import time
 from urllib.parse import urlparse
 from datetime import datetime, timedelta, timezone
@@ -146,6 +147,28 @@ def normalize_animation_config(cfg: dict | None) -> dict:
     normalized.pop("prefix_enabled", None)
     normalized.pop("frames_enabled", None)
     return normalized
+
+def force_join_media_items(cfg: dict) -> list[dict]:
+    """Return valid Force Sub media entries, including legacy single-poster settings."""
+    items = cfg.get("media_items")
+    if isinstance(items, list):
+        return [
+            item for item in items[:10]
+            if isinstance(item, dict) and item.get("file_id")
+            and item.get("type") in {"animation", "photo"}
+        ]
+    if cfg.get("poster_file_id"):
+        return [{"type": "animation", "file_id": cfg["poster_file_id"]}]
+    if cfg.get("poster_photo_id"):
+        return [{"type": "photo", "file_id": cfg["poster_photo_id"]}]
+    return []
+
+
+def select_force_join_media(cfg: dict) -> dict | None:
+    """Pick one already-loaded Force Sub media entry for this prompt lifecycle."""
+    items = force_join_media_items(cfg)
+    return random.choice(items) if items else None
+
 
 async def load_gate_settings(db) -> tuple[dict, dict, dict]:
     """Fetch Force Sub, animation, and all channel settings in one MongoDB read."""
@@ -746,6 +769,7 @@ async def gate_or_prompt(message:Message,payload:str,settings,database,bot, *, v
     channels = await effective_force_join_channels(database, settings, cfg)
     if not channels:
         return False
+    cfg["_selected_force_join_media"] = select_force_join_media(cfg)
 
     animation_enabled = bool(animation_cfg.get("enabled"))
     animation_mode = animation_cfg.get("mode", "poster")
@@ -761,14 +785,15 @@ async def gate_or_prompt(message:Message,payload:str,settings,database,bot, *, v
             if not isinstance(frames, list) or not 1 <= len(frames) <= 6: frames = list(DEFAULT_ANIMATION_FRAMES)
             first = animation_frame_text(frames[0])
             try:
-                if cfg.get("poster_file_id"):
+                selected_media = cfg.get("_selected_force_join_media")
+                if selected_media and selected_media.get("type") == "animation":
                     animation_post = await bot.send_animation(
-                        user.id, cfg["poster_file_id"],
+                        user.id, selected_media["file_id"],
                         caption=first, parse_mode="HTML",
                     )
-                elif cfg.get("poster_photo_id"):
+                elif selected_media and selected_media.get("type") == "photo":
                     animation_post = await bot.send_photo(
-                        user.id, cfg["poster_photo_id"],
+                        user.id, selected_media["file_id"],
                         caption=first, parse_mode="HTML",
                     )
                 else:
@@ -1134,10 +1159,11 @@ async def clear_accepted_private_join_request(event, database):
 async def _send_force_join_post(bot, user_id: int, cfg: dict, text: str, markup: InlineKeyboardMarkup):
     """Send a replacement Force Sub post before removing the previous one."""
     try:
-        if cfg.get("poster_file_id"):
-            return await bot.send_animation(user_id, cfg["poster_file_id"], caption=text, reply_markup=markup, parse_mode="HTML")
-        if cfg.get("poster_photo_id"):
-            return await bot.send_photo(user_id, cfg["poster_photo_id"], caption=text, reply_markup=markup, parse_mode="HTML")
+        media = cfg.get("_selected_force_join_media") or select_force_join_media(cfg)
+        if media and media.get("type") == "animation":
+            return await bot.send_animation(user_id, media["file_id"], caption=text, reply_markup=markup, parse_mode="HTML")
+        if media and media.get("type") == "photo":
+            return await bot.send_photo(user_id, media["file_id"], caption=text, reply_markup=markup, parse_mode="HTML")
         return await bot.send_message(user_id, text, reply_markup=markup, parse_mode="HTML")
     except TelegramAPIError:
         log.warning("Configured Force Sub poster could not be sent; using text post", exc_info=True)
@@ -1222,6 +1248,7 @@ async def _forcejoin_check_impl(query: CallbackQuery, settings: Settings, databa
     # Load independent settings concurrently so the Verify animation can start sooner.
     force_cfg, animation_cfg, channel_configs = await load_gate_settings(database.db)
     channels = await effective_force_join_channels(database, settings, force_cfg)
+    force_cfg["_selected_force_join_media"] = select_force_join_media(force_cfg)
     force_sub_enabled = bool(channels)
     if force_cfg.get("enabled") != force_sub_enabled:
         await database.db.settings.update_one(
@@ -1245,14 +1272,15 @@ async def _forcejoin_check_impl(query: CallbackQuery, settings: Settings, databa
             first = animation_frame_text(frames[0])
             empty_markup = InlineKeyboardMarkup(inline_keyboard=[])
             try:
-                if force_cfg.get("poster_file_id"):
+                selected_media = force_cfg.get("_selected_force_join_media")
+                if selected_media and selected_media.get("type") == "animation":
                     animation_post = await bot.send_animation(
-                        user_id, force_cfg["poster_file_id"],
+                        user_id, selected_media["file_id"],
                         caption=first, parse_mode="HTML",
                     )
-                elif force_cfg.get("poster_photo_id"):
+                elif selected_media and selected_media.get("type") == "photo":
                     animation_post = await bot.send_photo(
-                        user_id, force_cfg["poster_photo_id"],
+                        user_id, selected_media["file_id"],
                         caption=first, parse_mode="HTML",
                     )
                 else:
