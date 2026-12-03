@@ -1,6 +1,5 @@
 """Blueprint-aligned inline settings pages with persistent MongoDB values."""
 import html
-import random
 from urllib.parse import urlparse
 from datetime import datetime, timezone
 from aiogram import Router, F
@@ -320,7 +319,20 @@ async def refresh_media_parent_panel(bot, chat_id, message_id, kind, db, setting
     """Return to the parent settings page after media is saved."""
     if not chat_id or not message_id:
         return
-    if kind == "forcejoin":
+    if kind == "forcejoin_media":
+        cfg = await db.settings.find_one({"key": "force_join"}) or {}
+        items = forcejoin_media_items(cfg)
+        rows = [
+            [(f"MEDIA {i + 1}", f"settings:forcejoin_media_item:{i}")
+             for i in range(start, min(start + 2, len(items)))]
+            for start in range(0, len(items), 2)
+        ]
+        if len(items) < 10:
+            rows.append([("✚ ADD", "settings:forcejoin_media_add")])
+        rows.append([("❮❮ BACK", "settings:forcejoin")])
+        text = "FORCE SUB MEDIA\\n\\nAdd or remove the image/GIF shown with the Force Sub message."
+        markup = kb(rows)
+    elif kind == "forcejoin":
         text, markup = await build_forcejoin_page(bot, db, settings)
     elif kind == "start":
         cfg = await db.settings.find_one({"key": "start_message"}) or {}
@@ -1282,7 +1294,7 @@ async def settings_callbacks(query: CallbackQuery, state: FSMContext, settings: 
             field="forcejoin_media",
             panel_chat_id=query.message.chat.id if query.message else None,
             panel_message_id=query.message.message_id if query.message else None,
-            panel_kind="forcejoin",
+            panel_kind="forcejoin_media",
         )
         if query.message:
             await tracked_answer(query.message, state, "Only GIFs and images are supported. Send the new force-sub poster here.")
@@ -1318,7 +1330,7 @@ async def settings_callbacks(query: CallbackQuery, state: FSMContext, settings: 
             field="forcejoin_media_replace", media_index=index,
             panel_chat_id=query.message.chat.id if query.message else None,
             panel_message_id=query.message.message_id if query.message else None,
-            panel_kind="forcejoin",
+            panel_kind="forcejoin_media",
         )
         if query.message:
             await tracked_answer(
@@ -2427,7 +2439,7 @@ async def receive_setting_input(message: Message, state: FSMContext, settings: S
         await clear_state_preserving_prompts(state)
         await refresh_media_parent_panel(
             message.bot, data.get("panel_chat_id"), data.get("panel_message_id"),
-            "forcejoin", db, settings,
+            "forcejoin_media", db, settings,
         )
         if replacing:
             await tracked_answer(
