@@ -1160,6 +1160,11 @@ async def _send_force_join_post(bot, user_id: int, cfg: dict, text: str, markup:
     """Send a replacement Force Sub post before removing the previous one."""
     try:
         media = cfg.get("_selected_force_join_media") or select_force_join_media(cfg)
+        # Keep legacy single-poster settings available as a final verification fallback.
+        if not media and cfg.get("poster_file_id"):
+            media = {"type": "animation", "file_id": cfg["poster_file_id"]}
+        elif not media and cfg.get("poster_photo_id"):
+            media = {"type": "photo", "file_id": cfg["poster_photo_id"]}
         if media and media.get("type") == "animation":
             return await bot.send_animation(user_id, media["file_id"], caption=text, reply_markup=markup, parse_mode="HTML")
         if media and media.get("type") == "photo":
