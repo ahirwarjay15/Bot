@@ -148,7 +148,9 @@ async def main():
             token=settings.bot_token.get_secret_value(),
             default=DefaultBotProperties(link_preview_is_disabled=True),
         )
-        # Apply italic only to outgoing messages that have no existing Telegram formatting.\n        bot.session.middleware(PlainTextItalicMiddleware())\n        # A polling-only process must not reset jobs being processed by the worker service.
+        # Apply italic only to outgoing messages that have no existing Telegram formatting.
+        bot.session.middleware(PlainTextItalicMiddleware())
+        # A polling-only process must not reset jobs being processed by the worker service.
         database = Database(settings, initialize_schema=(role != "polling"), recover_interrupted_jobs=(role != "polling"))
         await connect_database_with_retry(database)
         if role in {"all", "polling"}:
