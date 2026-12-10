@@ -35,7 +35,7 @@ def italicize_unformatted_text(value: str | None) -> str | None:
         return value
     # Do not alter content that already contains Telegram formatting/entities.
     if re.search(
-        r"</?(?:b|strong|i|em|u|ins|s|strike|del|code|pre|blockquote|tg-spoiler|tg-emoji|a)\\b|&(?:amp|lt|gt|quot|#\\d+|#x[0-9a-f]+);",
+        r"</?(?:b|strong|i|em|u|ins|s|strike|del|code|pre|blockquote|tg-spoiler|tg-emoji|a)\b|&(?:amp|lt|gt|quot|#\d+|#x[0-9a-f]+);",
         value,
         flags=re.IGNORECASE,
     ):
