@@ -59,7 +59,7 @@ class PlainTextItalicMiddleware:
         parse_mode = getattr(method, "parse_mode", None)
         entities = getattr(method, "entities" if field == "text" else "caption_entities", None)
         # Explicit parse modes and entity-formatted messages are intentionally untouched.
-        if isinstance(value, str) and not isinstance(parse_mode, str) and not entities:
+        if isinstance(value, str) and (not isinstance(parse_mode, str) or parse_mode.upper() == "HTML") and not entities:
             formatted = italicize_unformatted_text(value)
             if formatted != value:
                 setattr(method, field, formatted)
