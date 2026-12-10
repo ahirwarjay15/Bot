@@ -25,7 +25,8 @@ from app.handlers.shortener import router as shortener_router
 from app.handlers.misc import router as misc_router
 from app.services.delivery import run_task_worker
 from app.services.polling_lease import run_polling_with_lease
-from app.services.bot_commands import configure_bot_commands\nfrom app.services.text_format import PlainTextItalicMiddleware
+from app.services.bot_commands import configure_bot_commands
+from app.services.text_format import PlainTextItalicMiddleware
 
 SERVICE_READY = False
 
