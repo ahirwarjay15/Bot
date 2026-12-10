@@ -187,8 +187,8 @@ async def _export_database_collections(message: Message, settings: Settings, dat
                 ).encode("utf-8")
                 if len(encoded) + 512 > max_bytes:
                     await message.answer(
-                        "Ek single document 25 MB se bada hai, isliye use 25 MB limit ke andar "
-                        "valid JSON TXT part mein export nahi kiya ja sakta. Export send nahi hua."
+                        "A single document is larger than 25 MB, so it cannot fit within the 25 MB limit. "
+                        "It cannot be exported as a valid JSON TXT part. No export was sent."
                     )
                     return
 
