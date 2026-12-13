@@ -558,6 +558,12 @@ async def run_task_worker(bot: Bot, db, poll_seconds: int = 60):
                                 "last_error_at": _now(),
                             }, "$unset": {"claimed_at": ""}},
                         )
+                    elif task.get("final_retry_at") is not None:
+                        log.exception(
+                            "Final 04:00 Auto Delete retry failed; deleting exhausted task %s",
+                            task.get("request_key") or task.get("_id"),
+                        )
+                        await db.tasks.delete_one({"_id": task["_id"]})
                     else:
                         exhausted_at = _now()
                         log.exception(
