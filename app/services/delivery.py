@@ -387,12 +387,13 @@ async def retry_exhausted_auto_delete_tasks(db, previous_day_start, current_day_
 
 async def _watch_pending_delivery_tasks(db, wake_event: asyncio.Event, ready_event: asyncio.Event):
     """Wait for new pending tasks without periodic MongoDB polling."""
-    pipeline = [{"$match": {
-        "operationType": {"$in": ["insert", "update", "replace"]},
-        "fullDocument.status": "pending",
-    }}]
+    pipeline = [{"$match": {"$or": [
+        {"operationType": "insert", "fullDocument.status": "pending"},
+        {"operationType": "replace", "fullDocument.status": "pending"},
+        {"operationType": "update", "updateDescription.updatedFields.status": "pending"},
+    ]}}]
     async with await db.tasks.watch(
-        pipeline=pipeline, full_document="updateLookup", max_await_time_ms=600_000
+        pipeline=pipeline, max_await_time_ms=600_000
     ) as stream:
         ready_event.set()
         async for _change in stream:
