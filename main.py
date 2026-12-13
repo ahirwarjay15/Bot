@@ -23,7 +23,7 @@ from app.handlers.settings import router as settings_router
 from app.handlers.broadcast import router as broadcast_router, run_broadcast_worker
 from app.handlers.shortener import router as shortener_router
 from app.handlers.misc import router as misc_router
-from app.services.delivery import run_task_worker
+from app.services.delivery import run_task_worker, retry_exhausted_auto_delete_tasks
 from app.services.polling_lease import run_polling_with_lease
 from app.services.bot_commands import configure_bot_commands
 from app.services.text_format import PlainTextItalicMiddleware
@@ -53,16 +53,21 @@ async def run_daily_database_cleanup_worker(db):
         if next_run <= now_local:
             next_run += timedelta(days=1)
         await asyncio.sleep(max(1, (next_run - now_local).total_seconds()))
-        cutoff = datetime.now(timezone.utc) - timedelta(days=1)
+        today_start = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+        previous_day_start = today_start - timedelta(days=1)
         try:
+            final_retries = await retry_exhausted_auto_delete_tasks(
+                db, previous_day_start.astimezone(timezone.utc), today_start.astimezone(timezone.utc)
+            )
+            cutoff = datetime.now(timezone.utc) - timedelta(days=1)
             transient_counts = await cleanup_completed_transients(db)
             deleted_drafts = await db.broadcast_drafts.delete_many(
                 {"status": "draft", "created_at": {"$lte": cutoff}}
             )
             expired_requests = await cleanup_expired_pending_join_requests(db)
             log.info(
-                "04:00 daily cleanup finished: transients=%s, old_drafts=%s, expired_join_requests=%s",
-                transient_counts, deleted_drafts.deleted_count, expired_requests,
+                "04:00 daily cleanup finished: auto_delete_final_retries=%s, transients=%s, old_drafts=%s, expired_join_requests=%s",
+                final_retries, transient_counts, deleted_drafts.deleted_count, expired_requests,
             )
         except asyncio.CancelledError:
             raise
@@ -185,11 +190,17 @@ async def main():
                     name=name,
                 ))
 
-        SERVICE_READY = True
-        log.info("Bot is ready; service role=%s", role)
         if dp is not None:
-            await run_polling_with_lease(dp, bot, database.db)
+            def mark_polling_ready():
+                global SERVICE_READY
+                SERVICE_READY = True
+                log.info("Bot polling is ready; service role=%s", role)
+
+            await run_polling_with_lease(dp, bot, database.db, on_started=mark_polling_ready)
+            SERVICE_READY = False
         else:
+            SERVICE_READY = True
+            log.info("Worker service is ready; service role=%s", role)
             await asyncio.gather(*tasks)
     finally:
         SERVICE_READY = False
