@@ -192,23 +192,19 @@ async def confirm(query: CallbackQuery, settings: Settings, database):
 
 async def _watch_broadcast_changes(db, wake_event: asyncio.Event, ready_event: asyncio.Event):
     """Wake the worker for job creation and recipient progress; never poll for completion."""
-    pipeline = [{"$match": {
-        "$or": [
-            {
-                "ns.coll": {"$in": ["broadcast_jobs", "broadcast_drafts"]},
-                "operationType": {"$in": ["insert", "update", "replace", "delete"]},
-                "fullDocument.status": {"$in": [
-                    "queued", "preparing", "pending", "processing", "reporting"
-                ]},
-            },
-            {
-                "ns.coll": "broadcast_recipients",
-                "operationType": {"$in": ["insert", "update", "replace", "delete"]},
-            },
-        ]
-    }}]
+    active_statuses = ["queued", "preparing", "pending", "processing", "reporting"]
+    pipeline = [{"$match": {"$or": [
+        {"ns.coll": {"$in": ["broadcast_jobs", "broadcast_drafts"]},
+         "operationType": "insert", "fullDocument.status": {"$in": active_statuses}},
+        {"ns.coll": {"$in": ["broadcast_jobs", "broadcast_drafts"]},
+         "operationType": "replace", "fullDocument.status": {"$in": active_statuses}},
+        {"ns.coll": {"$in": ["broadcast_jobs", "broadcast_drafts"]},
+         "operationType": "update", "updateDescription.updatedFields.status": {"$in": active_statuses}},
+        {"ns.coll": "broadcast_recipients",
+         "operationType": {"$in": ["insert", "update", "replace", "delete"]}},
+    ]}}]
     async with await db.watch(
-        pipeline=pipeline, full_document="updateLookup", max_await_time_ms=600_000
+        pipeline=pipeline, max_await_time_ms=600_000
     ) as stream:
         ready_event.set()
         async for _change in stream:
