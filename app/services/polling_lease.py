@@ -44,7 +44,7 @@ async def _renew(db, owner: str) -> None:
             raise RuntimeError("Telegram polling lease lost; stopping this poller")
 
 
-async def run_polling_with_lease(dp, bot, db) -> None:
+async def run_polling_with_lease(dp, bot, db, on_started=None) -> None:
     """Wait for sole polling ownership and relinquish it safely on shutdown."""
     owner = uuid4().hex
     while not await _claim(db, owner):
@@ -59,6 +59,8 @@ async def run_polling_with_lease(dp, bot, db) -> None:
             name="telegram-polling",
         )
         renewal_task = asyncio.create_task(_renew(db, owner), name="telegram-polling-lease")
+        if on_started is not None:
+            on_started()
         done, _ = await asyncio.wait(
             {polling_task, renewal_task}, return_when=asyncio.FIRST_COMPLETED
         )
