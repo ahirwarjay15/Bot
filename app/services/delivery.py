@@ -365,6 +365,26 @@ async def deliver_batch(bot: Bot, db, *, user_id: int, batch: dict, deeplink: st
     return (sent_count, failed_count)
 
 
+async def retry_exhausted_auto_delete_tasks(db, previous_day_start, current_day_start) -> int:
+    """Requeue only tasks exhausted during the previous IST calendar day."""
+    result = await db.tasks.update_many(
+        {
+            "status": "failed",
+            "retry_count": {"$gte": 3},
+            "exhausted_at": {"$gte": previous_day_start, "$lt": current_day_start},
+        },
+        {
+            "$set": {
+                "status": "pending",
+                "deadline": _now(),
+                "final_retry_at": _now(),
+            },
+            "$unset": {"claimed_at": ""},
+        },
+    )
+    return result.modified_count
+
+
 async def _watch_pending_delivery_tasks(db, wake_event: asyncio.Event, ready_event: asyncio.Event):
     """Wait for new pending tasks without periodic MongoDB polling."""
     pipeline = [{"$match": {
@@ -538,11 +558,20 @@ async def run_task_worker(bot: Bot, db, poll_seconds: int = 60):
                             }, "$unset": {"claimed_at": ""}},
                         )
                     else:
+                        exhausted_at = _now()
                         log.exception(
-                            "Expiry task exhausted 3 retries; skipping task %s",
+                            "Expiry task exhausted 3 retries; retaining task for the next 04:00 final attempt: %s",
                             task.get("request_key") or task.get("_id"),
                         )
-                        await db.tasks.delete_one({"_id": task["_id"]})
+                        await db.tasks.update_one(
+                            {"_id": task["_id"]},
+                            {"$set": {
+                                "status": "failed",
+                                "retry_count": 3,
+                                "exhausted_at": exhausted_at,
+                                "last_error_at": exhausted_at,
+                            }, "$unset": {"claimed_at": "", "deadline": ""}},
+                        )
             # Loop immediately to find the next scheduled deadline; idle waits above.
     
     finally:
