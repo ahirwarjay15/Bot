@@ -29,6 +29,8 @@ from app.services.bot_commands import configure_bot_commands
 from app.services.text_format import PlainTextItalicMiddleware
 
 SERVICE_READY = False
+DATABASE_READY = False
+POLLING_READY = False
 
 
 async def _ignore_non_anime_handlers_in_anime_chat(handler, event, data):
@@ -134,7 +136,7 @@ async def supervise_worker(worker, *args, name: str, restart_delay: float = 5.0)
 
 
 async def main():
-    global SERVICE_READY
+    global SERVICE_READY, DATABASE_READY, POLLING_READY
     logging.basicConfig(
         level=os.getenv("LOG_LEVEL", "INFO").upper(),
         format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
@@ -158,6 +160,7 @@ async def main():
         # A polling-only process must not reset jobs being processed by the worker service.
         database = Database(settings, initialize_schema=(role != "polling"), recover_interrupted_jobs=(role != "polling"))
         await connect_database_with_retry(database)
+        DATABASE_READY = True
         if role in {"all", "polling"}:
             await configure_bot_commands(bot, settings, database.db)
         if role == "worker":
@@ -192,18 +195,22 @@ async def main():
 
         if dp is not None:
             def mark_polling_ready():
-                global SERVICE_READY
-                SERVICE_READY = True
+                global SERVICE_READY, POLLING_READY
+                POLLING_READY = True
+                SERVICE_READY = DATABASE_READY and POLLING_READY
                 log.info("Bot polling is ready; service role=%s", role)
 
             await run_polling_with_lease(dp, bot, database.db, on_started=mark_polling_ready)
+            POLLING_READY = False
             SERVICE_READY = False
         else:
-            SERVICE_READY = True
+            SERVICE_READY = DATABASE_READY
             log.info("Worker service is ready; service role=%s", role)
             await asyncio.gather(*tasks)
     finally:
         SERVICE_READY = False
+        POLLING_READY = False
+        DATABASE_READY = False
         for task in tasks:
             task.cancel()
         if tasks:
