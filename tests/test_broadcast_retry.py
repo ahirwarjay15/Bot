@@ -52,8 +52,7 @@ def test_broadcast_change_stream_subscribes_to_recipient_progress():
                 return changes()
 
         class DB:
-            async def watch(self, *, pipeline, full_document, max_await_time_ms):
-                assert full_document == "updateLookup"
+            async def watch(self, *, pipeline, max_await_time_ms):
                 assert max_await_time_ms == 600_000
                 match = pipeline[0]["$match"]["$or"]
                 assert any(item.get("ns.coll") == "broadcast_recipients" for item in match)
