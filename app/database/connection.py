@@ -51,6 +51,10 @@ class Database:
             appname="File-Bot",
             serverSelectionTimeoutMS=8000,
             connectTimeoutMS=8000,
+            maxPoolSize=20,
+            minPoolSize=0,
+            maxIdleTimeMS=60000,
+            waitQueueTimeoutMS=5000,
             retryWrites=True,
         )
         try:
@@ -82,6 +86,7 @@ class Database:
                     await self.db.settings.drop_index(index_name)
             await self.db.moderators.create_index([("user_id", ASCENDING)], unique=True)
             await self.db.tasks.create_index([("status", ASCENDING), ("deadline", ASCENDING)])
+            await self.db.tasks.create_index([("status", ASCENDING), ("exhausted_at", ASCENDING)])
             await self.db.tasks.create_index([("request_key", ASCENDING)], unique=True, sparse=True)
             await self.db.delivery_requests.create_index([("request_key", ASCENDING)], unique=True)
             await self.db.delivery_requests.create_index([("status", ASCENDING), ("updated_at", ASCENDING)])
