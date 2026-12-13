@@ -89,3 +89,31 @@ async def test_single_file_keeps_original_keyboard_json(monkeypatch):
         deeplink="https://t.me/example?start=file_abc",
     )
     assert captured["batch"]["items"][0]["reply_markup"] == keyboard
+
+
+@pytest.mark.asyncio
+async def test_daily_auto_delete_retry_requeues_only_previous_day_exhausted_tasks():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.services.delivery import retry_exhausted_auto_delete_tasks
+
+    captured = {}
+
+    class Tasks:
+        async def update_many(self, query, update):
+            captured["query"] = query
+            captured["update"] = update
+            return SimpleNamespace(modified_count=2)
+
+    db = SimpleNamespace(tasks=Tasks())
+    start = datetime(2026, 12, 11, 18, 30, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 12, 18, 30, tzinfo=timezone.utc)
+
+    assert await retry_exhausted_auto_delete_tasks(db, start, end) == 2
+    assert captured["query"] == {
+        "status": "failed",
+        "retry_count": {"$gte": 3},
+        "exhausted_at": {"$gte": start, "$lt": end},
+    }
+    assert captured["update"]["$set"]["status"] == "pending"
+    assert "final_retry_at" in captured["update"]["$set"]
