@@ -3,6 +3,7 @@ import asyncio
 import logging
 from secrets import token_urlsafe
 from datetime import datetime, timedelta, timezone
+from bson import ObjectId
 from pymongo.errors import BulkWriteError
 from aiogram import Router, F
 from aiogram.filters import Command
@@ -63,6 +64,13 @@ def confirmation_keyboard(draft_key: str) -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="ᴄᴀɴᴄᴇʟ", callback_data=f"broadcast:no:{draft_key}"),
     ]])
 
+
+def retry_failed_keyboard(job_id) -> InlineKeyboardMarkup:
+    """Offer a retry for failed recipients only; successful/blocked users stay untouched."""
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="ʀᴇᴛʀʏ ғᴀɪʟᴇᴅ ᴜsᴇʀs", callback_data=f"broadcast:retryfailed:{job_id}"),
+    ]])
+
 @router.message(F.pinned_message)
 async def remove_bot_pin_service_message(message: Message):
     pinned = message.pinned_message
@@ -119,6 +127,32 @@ async def confirm(query: CallbackQuery, settings: Settings, database):
     action = parts[1] if len(parts) > 1 else ""
     draft_key = parts[2] if len(parts) > 2 else ""
     admin_id = query.from_user.id
+    if action == "retryfailed":
+        try:
+            job_id = ObjectId(draft_key)
+        except Exception:
+            await query.answer("Invalid retry request.", show_alert=True)
+            return
+        job = await database.db.broadcast_jobs.find_one({"_id": job_id, "admin_id": admin_id, "status": "retryable"})
+        if not job:
+            await query.answer("No failed recipients are waiting for retry.", show_alert=True)
+            return
+        changed = await database.db.broadcast_recipients.update_many(
+            {"job_id": job_id, "status": "failed"},
+            {"$set": {"status": "pending"}, "$inc": {"attempts": 1},
+             "$unset": {"error": "", "finished_at": "", "retry_at": ""}},
+        )
+        if not changed.modified_count:
+            await query.answer("No failed recipients are available to retry.", show_alert=True)
+            return
+        await database.db.broadcast_jobs.update_one(
+            {"_id": job_id, "status": "retryable"},
+            {"$set": {"status": "processing", "retry_started_at": now()}},
+        )
+        await query.answer(f"Retry queued for {changed.modified_count} failed users.")
+        if query.message:
+            await query.message.edit_reply_markup(reply_markup=None)
+        return
     if action in ("no", "back"):
         deleted = await database.db.broadcast_drafts.delete_one({"admin_id": admin_id, "status": "draft", "draft_key": draft_key})
         if not deleted.deleted_count:
@@ -368,18 +402,33 @@ async def run_broadcast_worker(bot, db, poll_seconds: int = 5):
                 counts = {}
                 for status in ("sent", "failed", "blocked", "unknown", "skipped_banned"):
                     counts[status] = await db.broadcast_recipients.count_documents({"job_id": job_id, "status": status})
-                report = format_broadcast_report(counts)
+                previous_counts = job.get("previous_counts") or {}
+                combined_counts = {
+                    status: int(previous_counts.get(status, 0)) + int(counts.get(status, 0))
+                    for status in ("sent", "failed", "blocked", "unknown", "skipped_banned")
+                }
+                if previous_counts:
+                    combined_counts["failed"] = int(counts.get("failed", 0))
+                report = format_broadcast_report(combined_counts)
+                retry_markup = retry_failed_keyboard(job_id) if counts.get("failed", 0) else None
                 try:
                     if job.get("report_message_id"):
-                        await bot.edit_message_text(report, chat_id=job["report_chat_id"], message_id=job["report_message_id"], parse_mode="HTML")
+                        await bot.edit_message_text(report, chat_id=job["report_chat_id"], message_id=job["report_message_id"], parse_mode="HTML", reply_markup=retry_markup)
                     else:
-                        await bot.send_message(job["report_chat_id"], report, parse_mode="HTML")
+                        await bot.send_message(job["report_chat_id"], report, parse_mode="HTML", reply_markup=retry_markup)
                 except TelegramAPIError:
                     log.exception("Could not send broadcast report for job %s", job_id)
-                # Keep counts based on the durable per-recipient outcomes until the report is built.
                 await db.broadcast_drafts.delete_one({"_id": job["draft_id"]})
-                await db.broadcast_recipients.delete_many({"job_id": job_id})
-                await db.broadcast_jobs.delete_one({"_id": job_id})
+                if counts.get("failed", 0):
+                    await db.broadcast_recipients.delete_many({"job_id": job_id, "status": {"$ne": "failed"}})
+                    await db.broadcast_jobs.update_one(
+                        {"_id": job_id},
+                        {"$set": {"status": "retryable", "previous_counts": combined_counts,
+                                  "failed_count": counts["failed"], "last_reported_at": now()}},
+                    )
+                else:
+                    await db.broadcast_recipients.delete_many({"job_id": job_id})
+                    await db.broadcast_jobs.delete_one({"_id": job_id})
                 continue
 
             await asyncio.gather(
