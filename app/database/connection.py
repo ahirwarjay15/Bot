@@ -52,6 +52,7 @@ class Database:
             serverSelectionTimeoutMS=8000,
             connectTimeoutMS=8000,
             maxPoolSize=20,
+            maxConnecting=2,
             minPoolSize=0,
             maxIdleTimeMS=60000,
             waitQueueTimeoutMS=5000,
