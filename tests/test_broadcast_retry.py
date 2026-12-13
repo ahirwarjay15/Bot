@@ -66,3 +66,16 @@ def test_broadcast_change_stream_subscribes_to_recipient_progress():
         assert wake_event.is_set()
 
     asyncio.run(run())
+
+
+
+def test_retry_failed_keyboard_targets_only_failed_recipients():
+    from bson import ObjectId
+    from app.handlers.broadcast import retry_failed_keyboard
+
+    job_id = ObjectId()
+    keyboard = retry_failed_keyboard(job_id)
+    assert len(keyboard.inline_keyboard) == 1
+    assert keyboard.inline_keyboard[0][0].callback_data == f"broadcast:retryfailed:{job_id}"
+    assert "sent" not in keyboard.inline_keyboard[0][0].callback_data
+    assert "blocked" not in keyboard.inline_keyboard[0][0].callback_data
