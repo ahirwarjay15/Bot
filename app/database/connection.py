@@ -108,8 +108,14 @@ class Database:
             await self.db.broadcast_drafts.create_index([("admin_id", ASCENDING)], unique=True)
             await self.db.broadcast_jobs.create_index([("draft_id", ASCENDING)], unique=True)
             await self.db.broadcast_jobs.create_index([("status", ASCENDING), ("created_at", ASCENDING)])
+            recipient_indexes = await self.db.broadcast_recipients.index_information()
+            if "job_id_1_status_1" in recipient_indexes:
+                await self.db.broadcast_recipients.drop_index("job_id_1_status_1")
             await self.db.broadcast_recipients.create_index([("job_id", ASCENDING), ("user_id", ASCENDING)], unique=True)
-            await self.db.broadcast_recipients.create_index([("job_id", ASCENDING), ("status", ASCENDING)])
+            await self.db.broadcast_recipients.create_index(
+                [("job_id", ASCENDING), ("status", ASCENDING), ("user_id", ASCENDING)],
+                name="job_status_user",
+            )
             await self.db.broadcast_recipients.create_index(
                 [("job_id", ASCENDING), ("status", ASCENDING), ("retry_at", ASCENDING)],
                 name="job_status_retry_at",
